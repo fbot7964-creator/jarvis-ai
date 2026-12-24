@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JARVIS AI</title>
+<style>
+:root{color-scheme:dark;--bg:#020713;--panel:#081732;--blue:#39c6ff;--text:#e3f4ff}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;background:radial-gradient(circle at 50% 20%,#0a2147,var(--bg) 65%);color:var(--text);font:16px system-ui,sans-serif}
+header,nav,form{display:flex;gap:8px;padding:10px}
+header{justify-content:space-between;color:var(--blue)}
+main{flex:1;overflow:auto;padding:0 14px}
+section{display:none}section.on{display:block}
+button,input,select{font:inherit;color:var(--text);background:var(--panel);border:1px solid #1d5d91;border-radius:8px;padding:10px}
+input[type=text]{flex:1;min-width:0}nav button{flex:1}
+#orb{display:block;width:190px;height:190px;margin:20px auto;border-radius:50%;border:3px dashed var(--blue);box-shadow:0 0 30px var(--blue),inset 0 0 40px var(--blue);font-size:48px;background:#06142c}
+.live #orb{animation:spin 8s linear infinite}
+#bars{display:flex;justify-content:center;align-items:center;gap:5px;height:40px}
+#bars i{width:5px;height:6px;background:var(--blue)}
+.live #bars i{animation:wave .7s ease-in-out infinite alternate}
+#bars i:nth-child(3n){animation-delay:.2s}#bars i:nth-child(3n+1){animation-delay:.4s}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes wave{to{height:38px}}
+#last{text-align:center}
+.msg{margin:8px 0;padding:10px;border-radius:8px;background:var(--panel);white-space:pre-wrap}
+.you{margin-left:15%;background:#0d3763}
+a{color:var(--blue);font-weight:bold}label{display:block;margin:14px 0}
+#hud{position:relative;width:240px;margin:8px auto;padding:5px 0}
+#hud::before,#hud::after{content:"";position:absolute;inset:0 0;height:240px;border-radius:50%;border:2px solid transparent;border-top-color:var(--blue);border-bottom-color:#1d5d91;animation:spin 6s linear infinite;pointer-events:none}
+#hud::after{inset:12px 12px;height:216px;border-style:dotted;border-color:#2b86c5;animation-direction:reverse;animation-duration:14s}
+header b{letter-spacing:.3em;text-shadow:0 0 12px var(--blue)}
+.msg{border-left:3px solid var(--blue)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<header><b>JARVIS AI</b><span id="status" role="status">Standby</span></header>
+<main>
+  <section id="home" class="on">
+    <div id="hud"><button id="orb" aria-label="Start or stop listening">🎙</button></div>
+    <p id="warn"></p>
+    <div id="bars"></div>
+    <p id="last">Tap the mic and say “what’s the time” or “YouTube kholo”.</p>
+    <div id="action" style="text-align:center"></div>
+  </section>
+  <section id="chat"></section>
+  <section id="settings">
+    <label>Voice language <select id="lang"><option value="en-IN">English / Hinglish</option><option value="hi-IN">Hindi</option></select></label>
+    <label><input type="checkbox" id="wake"> Wake word “Hello JARVIS” (mic keeps listening while this page is open)</label>
+    <label><input type="checkbox" id="mute"> Mute voice replies</label>
+    <p>Microphone permission: <b id="perm">unknown</b></p>
+    <p>Listening uses your browser’s speech service. JARVIS saves no audio.</p>
+    <p><b>Works without AI:</b> time, date, calculator, notes, reminders, web search, opening supported apps, call, SMS and WhatsApp drafts, weather (free Open-Meteo service).</p>
+    <p><b>Needs an external AI API (not included):</b> general questions, natural conversation, follow-ups, translation, summaries, understanding freely worded commands.</p>
+    <button id="clear">Delete chat history and notes</button>
+  </section>
+</main>
+<form id="form"><input type="text" id="input" placeholder="Type a command" aria-label="Command"><button>Send</button></form>
+<nav><button data-s="home">Home</button><button data-s="chat">History</button><button data-s="settings">Settings</button></nav>
+<script>
+const $=id=>document.getElementById(id);
+const load=k=>{try{return JSON.parse(localStorage[k])}catch(e){return []}};
+const save=(k,v)=>{try{localStorage[k]=JSON.stringify(v)}catch(e){}};
+let history=load('history'),notes=load('notes'),on=false,speaking=false,rec;
+$('bars').innerHTML='<i></i>'.repeat(17);
+
+function bubble(who,text){const d=document.createElement('div');d.className='msg '+who;d.textContent=text;$('chat').append(d)}
+history.forEach(m=>bubble(m.who,m.text));
+function log(who,text){history.push({who,text});history=history.slice(-100);save('history',history);bubble(who,text)}
+function state(s){$('status').textContent=s;document.body.classList.toggle('live',s==='Listening'||s==='Speaking')}
+
+function say(text){
+  log('jarvis',text);$('last').textContent=text;
+  if($('mute').checked||!window.speechSynthesis)return resume();
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);
+  u.lang=/[\u0900-\u097F]/.test(text)?'hi-IN':$('lang').value;
+  speaking=true;rec&&rec.abort();state('Speaking');
+  u.onend=u.onerror=()=>{speaking=false;resume()};
+  speechSynthesis.speak(u);
+}
+function resume(){if(on&&$('wake').checked)listen();else{on=false;state('Standby')}}
+
+function listen(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){on=false;return say('Voice input is not supported in this browser. Use Chrome, or type your command.')}
+  if(rec){rec.onend=rec.onresult=rec.onerror=null;rec.abort()}
+  rec=new SR();rec.lang=$('lang').value;
+  rec.onresult=e=>{
+    let t=e.results[0][0].transcript;
+    if($('wake').checked){
+      if(!/jarvis|जार्विस/i.test(t))return;
+      t=t.replace(/(hello|hey|हेलो|हैलो)?\s*(jarvis|जार्विस)/i,'').trim()||'hello';
+    }
+    handle(t);
+  };
+  rec.onerror=e=>{if(['not-allowed','audio-capture','network','service-not-allowed'].includes(e.error)){on=false;$('last').textContent='Microphone error: '+e.error+'. Check permission and internet.'}};
+  rec.onend=()=>{if(speaking)return;if(on&&$('wake').checked)setTimeout(()=>on&&!speaking&&listen(),400);else{on=false;state('Standby')}};
+  try{rec.start();state('Listening')}catch(e){on=false;state('Standby')}
+}
+
+// Phone actions: the user taps the link to confirm
+function offer(label,url,quiet){
+  const a=document.createElement('a');a.href=url;a.textContent=label;if(url.startsWith('http')){a.target='_blank';a.rel='noopener'}
+  $('action').replaceChildren(a);show('home');
+  if(!quiet)say('Ready. Tap the link to confirm.');
+}
+const web=(host,pkg)=>`intent://${host}#Intent;scheme=https;package=${pkg};S.browser_fallback_url=${encodeURIComponent('https://'+host)};end`;
+const apps={
+  youtube:web('www.youtube.com/','com.google.android.youtube'),
+  whatsapp:web('wa.me/','com.whatsapp'),
+  maps:web('maps.google.com/','com.google.android.apps.maps'),
+  instagram:web('www.instagram.com/','com.instagram.android'),
+  facebook:web('www.facebook.com/','com.facebook.katana'),
+  chrome:web('www.google.com/','com.android.chrome'),
+  spotify:web('open.spotify.com/','com.spotify.music'),
+  gmail:web('mail.google.com/','com.google.android.gm'),
+  google:'https://www.google.com',
+  dialer:'tel:',messages:'sms:'
+};
+const alias={'यूट्यूब':'youtube','व्हाट्सएप':'whatsapp','व्हाट्सऐप':'whatsapp','मैप्स':'maps','इंस्टाग्राम':'instagram','फेसबुक':'facebook','क्रोम':'chrome','गूगल':'google','phone':'dialer'};
+
+async function weather(city){
+  try{
+    const g=await(await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+encodeURIComponent(city))).json();
+    const p=g.results&&g.results[0];if(!p)return say('I could not find '+city+'.');
+    const w=await(await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&current=temperature_2m,wind_speed_10m`)).json();
+    say(`${p.name}: ${w.current.temperature_2m}°C, wind ${w.current.wind_speed_10m} km/h.`);
+  }catch(e){say('Weather is unavailable. Check your internet.')}
+}
+
+async function handle(text){
+  text=text.trim();if(!text)return;
+  log('you',text);$('action').replaceChildren();
+  const t=text.toLowerCase().replace(/[?!.।]+$/,'');let m;
+  if(/^(stop listening|stop|band karo|ruko|रुको|बंद करो)$/.test(t)){on=false;rec&&rec.abort();state('Standby');$('last').textContent='Stopped listening.';return}
+  if(/^(unmute|awaaz chalu)/.test(t)){$('mute').checked=false;return say('Voice on.')}
+  if(/^(mute|chup)/.test(t)){$('mute').checked=true;return say('Muted.')}
+  if(/^(what('s| is) the )?(time|date)( now)?$|kitne baje|time (kya|batao)|(aaj ki )?(date|tarikh)( kya| batao)|समय|कितने बजे|तारीख/.test(t))return say(new Date().toLocaleString('en-IN',{dateStyle:'full',timeStyle:'short'}));
+  if((m=t.match(/weather (?:in|of) (.+)/)||t.match(/(.+?) (?:ka mausam|का मौसम)/)))return weather(m[1]);
+  const math=t.replace(/^(calculate|what is|what's)\s+/,'').replace(/\bplus\b/g,'+').replace(/\bminus\b/g,'-').replace(/\b(times|into|multiplied by)\b/g,'*').replace(/divided by/g,'/').replace(/[x×]/g,'*').replace(/÷/g,'/');
+  if(/^[\d\s+\-*/().]+$/.test(math)&&/\d\s*[+\-*/]\s*[\d(]/.test(math)&&math.replace(/\D/g,'').length<10){
+    try{return say('The answer is '+Function('return('+math+')')())}catch(e){}
+  }
+  if((m=text.match(/^(?:call|phone)\s+([+\d\s-]{5,})$/i)))return offer('Call '+m[1],'tel:'+m[1].replace(/[\s-]/g,''));
+  if((m=text.match(/^(sms|whatsapp)\s+(\+?\d{10,13})\s+(.+)/i))){
+    const n=m[2],body=encodeURIComponent(m[3]);
+    return offer(`Open ${m[1]} to ${n}: “${m[3]}”`,/sms/i.test(m[1])?`sms:${n}?body=${body}`:`https://wa.me/${n.replace('+','').replace(/^(\d{10})$/,'91$1')}?text=${body}`);
+  }
+  if((m=t.match(/^open (\S+)$/)||t.match(/^(\S+) (?:kholo|open karo|खोलो)$/))){
+    const name=alias[m[1]]||m[1];
+    return apps[name]?offer('Open '+name,apps[name]):say('I cannot open '+m[1]+' from a web page.');
+  }
+  if((m=t.match(/^(?:search|google)(?: for)? (.+)/)||t.match(/^(.+?) (?:search karo|सर्च करो)$/)))return offer('Search Google for “'+m[1]+'”','https://www.google.com/search?q='+encodeURIComponent(m[1]));
+  if((m=text.match(/^(?:note|take a note|note karo)\s+(.+)/i))){notes.push(m[1]);save('notes',notes);return say('Note saved.')}
+  if(/^(delete|clear)( all)?( my)? notes$/.test(t)){if(!confirm('Delete all notes?'))return;notes=[];save('notes',notes);return say('Notes deleted.')}
+  if(/^(show|read)( my)? notes$|^notes (dikhao|sunao)$/.test(t))return say(notes.join('\n')||'You have no notes.');
+  if((m=t.match(/^remind me in (\d+) minutes? (?:to )?(.+)/))){
+    setTimeout(()=>say('Reminder: '+m[2]),m[1]*60000);
+    return say(`I will remind you in ${m[1]} minutes, only if this page stays open.`);
+  }
+  // No AI here: offer a web search instead of inventing an answer
+  offer('Search Google for “'+text+'”','https://www.google.com/search?q='+encodeURIComponent(text),true);
+  say('I have no AI connected, so I cannot answer that. Tap to search Google.');
+}
+
+function show(id){document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===id))}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.s));
+$('orb').onclick=()=>{if(on){on=false;rec&&rec.abort();window.speechSynthesis&&speechSynthesis.cancel();speaking=false;state('Standby')}else{on=true;listen()}};
+$('form').onsubmit=e=>{e.preventDefault();handle($('input').value);$('input').value=''};
+$('clear').onclick=()=>{history=[];notes=[];save('history',[]);save('notes',[]);$('chat').replaceChildren();$('last').textContent='Deleted.'};
+navigator.permissions?.query({name:'microphone'}).then(p=>{const u=()=>$('perm').textContent=p.state;u();p.onchange=u}).catch(()=>{});
+if(!isSecureContext||!/^https?:$/.test(location.protocol))$('warn').textContent='Voice input may not work from a saved file. Host this page on an HTTPS address. Typed commands still work.';
+</script>
+</body>
+</html>
